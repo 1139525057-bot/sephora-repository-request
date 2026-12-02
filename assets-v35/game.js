@@ -327,7 +327,7 @@ function playDialogueSequence(turns,onComplete,index=0,part=1){
  const bubble=dialog.querySelector('.talent-bubble');bubble.tabIndex=0;bubble.setAttribute('role','button');bubble.setAttribute('aria-label',next.textContent);bubble.onclick=()=>next.click();bubble.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();next.click()}};
  playDialogueVoice(turn.voice);setChloeExpression(turn.voice);next.focus();
 }
-const talentPart1Turns=[{voice:'part1-chloe',html:`<article class="talent-row"><img class="talent-portrait" alt="Chloe" src="assets-v34/2ed6914cc9e6aa38.webp"><div class="talent-bubble"><span class="talent-name">Chloe · Candidate</span><p>Hi! I'm interested in joining Sephora. What kind of people are you looking for?</p></div></article>`},{voice:'part1-advisor',html:`<article class="talent-row advisor"><div class="talent-bubble"><span class="talent-name">Beauty Advisor</span><p>At Sephora, we're looking for people who fit both our current business needs and future goals. I'll elaborate on that.</p></div><img class="talent-portrait" alt="Beauty Advisor" src="assets-v34/9768f42115b81136.webp"></article>`}];
+const talentPart1Turns=[{voice:'part1-chloe',html:`<article class="talent-row"><img class="talent-portrait" alt="Chloe" src="assets-v35/2ed6914cc9e6aa38.webp"><div class="talent-bubble"><span class="talent-name">Chloe · Candidate</span><p>Hi! I'm interested in joining Sephora. What kind of people are you looking for?</p></div></article>`},{voice:'part1-advisor',html:`<article class="talent-row advisor"><div class="talent-bubble"><span class="talent-name">Beauty Advisor</span><p>At Sephora, we're looking for people who fit both our current business needs and future goals. I'll elaborate on that.</p></div><img class="talent-portrait" alt="Beauty Advisor" src="assets-v35/9768f42115b81136.webp"></article>`}];
 // Reuse the original transparent sprites and dialogue markup for all parts.
 function makeTalentTurn(part,speaker,text){
  const original=talentPart1Turns[speaker==='chloe'?0:1];
@@ -907,40 +907,74 @@ async function loadMesh(path){
 async function start(){
  const gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
  if(!gl)throw Error('This browser does not support WebGL 2.');
- const [meta,bytes,tabletBytes]=await Promise.all([
-  getStoreAsset('assets-v34/store.json').then(response=>response.json()),
-  loadMesh('assets-v34/store-mesh.gz'),
-  loadMesh('assets-v34/tablet-mesh.gz')
- ]);
+ const meta=await getStoreAsset('assets-v35/store.json').then(response=>response.json());
  function shader(kind,source){const x=gl.createShader(kind);gl.shaderSource(x,source);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x}
  const program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);
  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
  const loc=Object.fromEntries(['model','viewProjection','base','glow','textured','tex'].map(k=>[k,gl.getUniformLocation(program,k)]));
- async function loadTexture(encoded){
-  const pixels=await createImageBitmap(new Blob([decode(encoded)]),{imageOrientation:'flipY'});
+ async function loadTexture(blob){
+  const pixels=await createImageBitmap(blob,{imageOrientation:'flipY'});
   const texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,pixels);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);pixels.close();
   return texture;
  }
- const materials=await Promise.all(meta.materials.map(async m=>m.t===null?m:{...m,texture:await loadTexture(m.t)}));
- const [tabletBodyTexture,tabletHomeTexture,tabletNoticeTexture]=await Promise.all([
-  loadTexture(tabletAssets.bodyTexture),loadTexture(tabletAssets.home),loadTexture(tabletAssets.notice)
- ]);
- const buffers=new Map();
- const meshes=meta.meshes.map(([i,[offset,count],model])=>{
-  let vao=buffers.get(offset);
-  if(!vao){vao=gl.createVertexArray();gl.bindVertexArray(vao);const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(bytes,offset,count*8),gl.STATIC_DRAW);for(let j=0;j<3;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===2?2:3,gl.FLOAT,false,32,[0,12,24][j])}buffers.set(offset,vao)}
-  return {vao,count,model,m:materials[i]};
- });
- function tabletPart(offset,count,texture,g){
-  const vao=gl.createVertexArray();gl.bindVertexArray(vao);
-  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(tabletBytes,offset,count*8),gl.STATIC_DRAW);
-  for(let j=0;j<3;j++){gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,j===2?2:3,gl.FLOAT,false,32,[0,12,24][j]);}
-  return {vao,count,model:tabletAssets.model,m:{c:[1,1,1],g,texture}};
+ const meshes=Array(meta.entrance.items.length+meta.displays.items.length);
+ const materialLoads=new Map();
+ let sceneRevision=0, tablet=null;
+
+ function getMaterial(index){
+  if(!materialLoads.has(index)){
+   const material=meta.materials[index];
+   const load=material.t
+    ? getStoreAsset(material.t).then(response=>response.blob()).then(loadTexture).then(texture=>({...material,texture}))
+    : Promise.resolve(material);
+   materialLoads.set(index,load);
+  }
+  return materialLoads.get(index);
  }
- const tabletBody=tabletPart(0,tabletAssets.bodyCount,tabletBodyTexture,0);
- const tabletScreen=tabletPart(tabletAssets.bodyCount*32,6,tabletHomeTexture,.22);
- meshes.push(tabletBody,tabletScreen);
+
+ function meshBuffer(vertices){
+  const vao=gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const b=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,b);
+  gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+  for(let j=0;j<3;j++){
+   gl.enableVertexAttribArray(j);
+   gl.vertexAttribPointer(j,j===2?2:3,gl.FLOAT,false,32,[0,12,24][j]);
+  }
+  return vao;
+ }
+
+ async function addStoreLayer(layer){
+  const ids=[...new Set(layer.items.map(([,material])=>material))];
+  const [bytes,materials]=await Promise.all([
+   loadMesh(layer.mesh),
+   Promise.all(ids.map(async index=>[index,await getMaterial(index)]))
+  ]);
+  const byId=new Map(materials),buffers=new Map();
+  for(const [slot,i,[offset,count],model] of layer.items){
+   if(!buffers.has(offset))buffers.set(offset,meshBuffer(new Float32Array(bytes,offset,count*8)));
+   meshes[slot]={vao:buffers.get(offset),count,model,m:byId.get(i)};
+  }
+  sceneRevision++;
+ }
+
+ async function addTablet(){
+  const [bytes,body,home,notice]=await Promise.all([
+   loadMesh('assets-v35/tablet-mesh.gz'),
+   ...[tabletAssets.bodyTexture,tabletAssets.home,tabletAssets.notice].map(encoded=>loadTexture(new Blob([decode(encoded)])))
+  ]);
+  function part(offset,count,texture,g){
+   const vao=meshBuffer(new Float32Array(bytes,offset,count*8));
+   return {vao,count,model:tabletAssets.model,m:{c:[1,1,1],g,texture}};
+  }
+  const screen=part(tabletAssets.bodyCount*32,6,home,.22);
+  tablet={screen,home,notice};
+  meshes.push(part(0,tabletAssets.bodyCount,body,0),screen);
+  sceneRevision++;
+ }
+
+ await addStoreLayer(meta.entrance);
  const white=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,white);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
  gl.useProgram(program);gl.enable(gl.DEPTH_TEST);gl.clearColor(.065,.055,.065,1);
  let lastFrame="", lastTime=null;
@@ -953,11 +987,14 @@ async function start(){
    const v=motion.from.map((k,i)=>k+(motion.to[i]-k)*t);eye=v.slice(0,3);yaw=v[3];pitch=v[4];if(t===1)motion=null}
   const rect=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.35),w=Math.max(1,Math.round(rect.width*d)),h=Math.max(1,Math.round(rect.height*d));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
-  const frame=[w,h,...eye,yaw,pitch,phase,learningStep,started,dialog.hidden,settings.hidden].join(",");if(frame===lastFrame){requestAnimationFrame(redraw);return}lastFrame=frame;
+  const frame=[sceneRevision,w,h,...eye,yaw,pitch,phase,learningStep,started,dialog.hidden,settings.hidden].join(",");if(frame===lastFrame){requestAnimationFrame(redraw);return}lastFrame=frame;
   const vp=matrices(w,h);
   gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.viewProjection,false,vp);
-  tabletScreen.m.texture=learningStep>=4&&learningStep<learningComplete?tabletNoticeTexture:tabletHomeTexture;
-  for(const {vao,count,model,m} of meshes){gl.bindVertexArray(vao);gl.uniformMatrix4fv(loc.model,false,model);gl.uniform3fv(loc.base,m.c);gl.uniform1f(loc.glow,m.g);gl.uniform1i(loc.textured,m.texture?1:0);gl.bindTexture(gl.TEXTURE_2D,m.texture||white);gl.drawArrays(gl.TRIANGLES,0,count)}
+  if(tablet)tablet.screen.m.texture=learningStep>=4&&learningStep<learningComplete?tablet.notice:tablet.home;
+  for(const mesh of meshes){
+   if(!mesh)continue;
+   const {vao,count,model,m}=mesh;
+   gl.bindVertexArray(vao);gl.uniformMatrix4fv(loc.model,false,model);gl.uniform3fv(loc.base,m.c);gl.uniform1f(loc.glow,m.g);gl.uniform1i(loc.textured,m.texture?1:0);gl.bindTexture(gl.TEXTURE_2D,m.texture||white);gl.drawArrays(gl.TRIANGLES,0,count)}
   for(let i=0;i<markers.length;i++){
    const [x,y,z]=ba.mark, W=vp[3]*x+vp[7]*y+vp[11]*z+vp[15];
    const X=(vp[0]*x+vp[4]*y+vp[8]*z+vp[12])/W,Y=(vp[1]*x+vp[5]*y+vp[9]*z+vp[13])/W;
@@ -975,7 +1012,14 @@ async function start(){
   updatePrompt();
   requestAnimationFrame(redraw);
  };
- stage.classList.add('ready');chapterButton.disabled=false;$('#storeLoadStatus').hidden=true;$('#chloeStart').disabled=false;requestAnimationFrame(redraw);
+ stage.classList.add('ready');
+ chapterButton.disabled=false;
+ $('#storeLoadStatus').hidden=true;
+ $('#chloeStart').disabled=false;
+ requestAnimationFrame(redraw);
+ Promise.allSettled([addStoreLayer(meta.displays),addTablet()]).then(results=>{
+  for(const result of results)if(result.status==='rejected')console.error('Additional store assets could not load.',result.reason);
+ });
 }
 window.addEventListener('DOMContentLoaded',()=>{
  const begin=$('#begin'), enter=$('#chloeStart'), status=$('#storeLoadStatus');
