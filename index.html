@@ -837,7 +837,7 @@ window.addEventListener('error',event=>{
 </script>
 
 <script id="chloe-uniform" type="application/json">{"neutral":"assets-v35/chloe-uniform.webp","disappointed":"assets-v35/chloe-uniform-disappointed.webp","tablet":"assets-v35/chloe-uniform-tablet.webp","milestone":"assets-v35/chloe-uniform-milestone.webp"}</script>
-<script id="fit-main-source" type="application/octet-stream">assets-v35/fit-narrated-v87.mp4</script>
+<script id="fit-main-source" type="application/octet-stream">assets-v35/fit-silent-v88.mp4</script>
 <script id="fit-advisor-source" type="application/octet-stream">assets-v35/fit-advisor-source.mp4</script>
 
 
@@ -1739,10 +1739,11 @@ const talentPart2Turns=[
  makeTalentTurn(2,'advisor',"Sephora believes candidates should be treated just like customers, providing them with a personalised and engaging recruitment experience.")
 ];
 const fitDialogue="Thanks to the way we hire at Sephora, everyone on our team shares a few qualities. We’re attentive to our customers, supportive of each other, and welcoming to people of all backgrounds.";
-function fitCaptionCount(time, videoDuration) {
- if (!Number.isFinite(videoDuration) || videoDuration <= 0) return 0;
- const revealTime = videoDuration - 0.25;
- return Math.min(fitDialogue.length, Math.floor(fitDialogue.length * time / revealTime));
+const fitWordEnds = [.35,.45,.55,.74,.90,1.30,1.40,1.98,2.61,2.74,2.86,3.22,3.56,3.61,3.87,4.59,5.05,5.51,5.65,5.76,6.54,7.23,7.35,7.56,7.89,8.39,8.89,9,9.39,9.48,9.76,10.54];
+const fitWords = fitDialogue.split(' ');
+function fitCaptionCount(time) {
+ const index = fitWordEnds.findIndex(end => time < end);
+ return index < 0 ? fitDialogue.length : fitWords.slice(0,index).join(' ').length;
 }
 
 const talentPart3Turns=[
@@ -1760,7 +1761,7 @@ function showFitExplainer(turn, onComplete) {
  const sprite = turn.html.match(/<img[^>]*>/)[0];
  showDialog('QUEST 01 · BEHIND THE CV / PART 03','Selecting the Right Talent',`
   <div class="fit-media">
-   <video class="fit-main" playsinline preload="auto" aria-label="Three dimensions of talent fit"></video>
+   <video class="fit-main" muted playsinline preload="auto" aria-label="Three dimensions of talent fit"></video>
    <div class="fit-presenter">
     ${sprite}
     <video class="fit-advisor" muted playsinline loop preload="auto" hidden></video>
@@ -1793,7 +1794,19 @@ function showFitExplainer(turn, onComplete) {
  let active = true, running = false, frame = 0, request = 0, lastAdvisorTime = -1, shown = -1;
  advisor.muted = true;
  advisor.defaultMuted = true;
- main.muted = false;
+ main.muted = true;
+ stopDialogueVoice();
+ const narration = new Audio('media/fit-advisor-v88.mp3');
+ function playNarration() {
+  if (Number.isFinite(narration.duration) && main.currentTime >= narration.duration) return;
+  narration.currentTime = main.currentTime;
+  narration.play().catch(error => {
+   if (active && error.name === 'NotAllowedError') {
+    main.pause();
+    report('Select Play video to hear the Beauty Advisor.');
+   }
+  });
+ }
 
  function report(message) {
   status.textContent = message;
@@ -1858,6 +1871,7 @@ function showFitExplainer(turn, onComplete) {
 
  function freeze() {
   running = false;
+  narration.pause();
   advisor.pause();
   cancelAnimationFrame(frame);
   frame = 0;
@@ -1890,6 +1904,7 @@ function showFitExplainer(turn, onComplete) {
   if (!active || main.paused) return;
   report('');
   running = true;
+  playNarration();
   playback.textContent = 'Pause video';
   music.volume = .07;
   runAdvisor();
@@ -1937,6 +1952,7 @@ function showFitExplainer(turn, onComplete) {
 
  stopFitPlayback = () => {
   active = false;
+  narration.pause();
   freeze();
   main.pause();
   // Remove the embedded media elements from ongoing decode even if the dialog was closed.
